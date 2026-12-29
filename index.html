@@ -24,6 +24,10 @@
   .pal:hover { border-color: #2f6fed; }
   .pal svg { width: 28px; height: 20px; flex: none; }
   .hint { color: #6b7585; font-size: 12px; line-height: 1.45; margin: 4px 0; }
+  #labelBar { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 14px; background: rgba(255,255,255,.92); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 8px 26px rgba(40,50,90,.16); border: 1px solid rgba(120,130,160,.25); }
+  #labelBar span { font-size: 12px; font-weight: 600; color: #56627a; text-transform: uppercase; letter-spacing: .06em; }
+  #labelInput { width: 340px; font: inherit; font-size: 14px; padding: 6px 10px; border: 1px solid #c3cad6; border-radius: 8px; background: #fff; outline: none; }
+  #labelInput:focus { border-color: #2f6fed; box-shadow: 0 0 0 3px rgba(47,111,237,.18); }
   #stage { flex: 1; position: relative; overflow: hidden; background: #fff; min-width: 0; border-radius: 14px; box-shadow: 0 4px 24px rgba(40,50,90,.12), inset 0 1px 6px rgba(40,50,90,.08); }
   svg#canvas { width: 100%; height: 100%; display: block; user-select: none; touch-action: none; }
   svg#canvas.panning { cursor: grabbing; }
@@ -39,6 +43,7 @@
   .handle:hover { r: 8; }
   .node path, .node rect, .node polygon { transition: stroke .15s ease, filter .15s ease; }
   .node:hover path, .node:hover rect, .node:hover polygon { stroke: #56627a; }
+  .node:hover rect.hit { stroke: none; }
   .sel-box { fill: none; stroke: rgba(47,111,237,.35); stroke-width: 6; }
   .edge-hit { fill: none; stroke: transparent; stroke-width: 12; cursor: pointer; }
   #props textarea, #props select { width: 100%; font: inherit; font-size: 13px; padding: 6px; border: 1px solid #cfd5de; border-radius: 6px; }
@@ -71,6 +76,9 @@
     <p class="hint">Click a shape to add it, or drag it onto the canvas. Drag from a blue dot on a shape to connect it; connectors dock to the nearest side. Scroll to zoom, drag empty space to pan. Delete removes the selection.</p>
   </aside>
   <div id="stage">
+    <div id="labelBar" style="display:none">
+      <span>Label</span><input id="labelInput" type="text" autocomplete="off" placeholder="Type the text for the selected shape">
+    </div>
     <svg id="canvas" xmlns="http://www.w3.org/2000/svg">
       <defs>
         <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
@@ -94,11 +102,14 @@
 <script>
 const GRID = 20;
 const SIZES = { start: [120, 50], step: [150, 70], decision: [120, 90], document: [140, 70], data: [150, 70], role: [150, 70], note: [170, 50], lane: [900, 120],
-  startEvent: [64, 64], intermediateEvent: [64, 64], endEvent: [64, 64], gateway: [72, 72], task: [150, 80] };
+  startEvent: [64, 64], intermediateEvent: [64, 64], endEvent: [64, 64], gateway: [72, 72], task: [150, 80],
+  stepBand: [340, 84], chevron: [150, 64], text: [200, 40], iconIdea: [80, 80], iconPlan: [80, 80], iconDo: [80, 80], iconCheck: [80, 80], iconResult: [80, 80] };
 const LABELS = { start: 'Start / End', step: 'Process step', decision: 'Decision', document: 'Document', data: 'Data / Input', role: 'Person / Role', note: 'Note', lane: 'Swimlane',
-  startEvent: 'Start event', intermediateEvent: 'Intermediate event', endEvent: 'End event', gateway: 'Gateway', task: 'Task', flow: 'Sequence flow', laneGroup: 'Swimlane group' };
+  startEvent: 'Start event', intermediateEvent: 'Intermediate event', endEvent: 'End event', gateway: 'Gateway', task: 'Task', flow: 'Sequence flow', laneGroup: 'Swimlane group',
+  stepBand: 'Step band', chevron: 'Chevron', text: 'Text', iconIdea: 'Idea', iconPlan: 'Plan', iconDo: 'Do', iconCheck: 'Check', iconResult: 'Result' };
 const COLORS = { white: '#ffffff', blue: '#dbe8ff', green: '#d8f5e1', yellow: '#fff1bf', red: '#ffd9d6', grey: '#e6e9ee' };
-const DEFAULT_COLOR = { start: 'green', step: 'white', decision: 'yellow', document: 'white', data: 'blue', role: 'grey', note: 'white', lane: 'grey', startEvent: 'white', intermediateEvent: 'white', endEvent: 'white', gateway: 'white', task: 'white' };
+const DEFAULT_COLOR = { start: 'green', step: 'white', decision: 'yellow', document: 'white', data: 'blue', role: 'grey', note: 'white', lane: 'grey', startEvent: 'white', intermediateEvent: 'white', endEvent: 'white', gateway: 'white', task: 'white',
+  text: 'white', stepBand: 'white', chevron: 'white', iconIdea: 'white', iconPlan: 'white', iconDo: 'white', iconCheck: 'white', iconResult: 'white' };
 const ICONS = {
   start: '<rect x="1" y="5" width="26" height="10" rx="5" fill="#d8f5e1" stroke="#4a5568"/>',
   step: '<rect x="1" y="3" width="26" height="14" rx="3" fill="#fff" stroke="#4a5568"/>',
@@ -114,14 +125,26 @@ const ICONS = {
   gateway: '<polygon points="14,1 27,10 14,19 1,10" fill="#fdf1d2" stroke="#d9962b" stroke-width="1.5"/><path d="M11 7 L17 13 M17 7 L11 13" stroke="#d9962b" stroke-width="1.8"/>',
   task: '<rect x="1.5" y="3" width="25" height="14" rx="3" fill="#e3ecf8" stroke="#4a7bbd" stroke-width="1.5"/>',
   flow: '<line x1="2" y1="10" x2="20" y2="10" stroke="#3d6fa8" stroke-width="2.5"/><polygon points="19,5 27,10 19,15" fill="#3d6fa8"/>',
-  laneGroup: '<rect x="1" y="1" width="26" height="5" rx="1.5" fill="#dcdfe2" stroke="#8e9499" stroke-width="1"/><rect x="1" y="7.5" width="26" height="5" rx="1.5" fill="#dcdfe2" stroke="#8e9499" stroke-width="1"/><rect x="1" y="14" width="26" height="5" rx="1.5" fill="#dcdfe2" stroke="#8e9499" stroke-width="1"/>'
+  laneGroup: '<rect x="1" y="1" width="26" height="5" rx="1.5" fill="#dcdfe2" stroke="#8e9499" stroke-width="1"/><rect x="1" y="7.5" width="26" height="5" rx="1.5" fill="#dcdfe2" stroke="#8e9499" stroke-width="1"/><rect x="1" y="14" width="26" height="5" rx="1.5" fill="#dcdfe2" stroke="#8e9499" stroke-width="1"/>',
+  stepBand: '<rect x="1" y="4" width="26" height="12" rx="6" fill="#f7e6bf"/><circle cx="7" cy="10" r="5" fill="#e0a94a"/>',
+  chevron: '<polygon points="1,3 19,3 27,10 19,17 1,17 5,10" fill="#dbe6f2" stroke="#4a7bbd" stroke-width="1"/>',
+  iconIdea: '<circle cx="14" cy="8" r="6" fill="#f6b73c" stroke="#2d3440" stroke-width="1.2"/><rect x="11" y="14" width="6" height="4" fill="#2d3440"/>',
+  iconPlan: '<rect x="7" y="2" width="14" height="17" rx="2" fill="#fff" stroke="#2d3440" stroke-width="1.2"/><line x1="10" y1="8" x2="18" y2="8" stroke="#2d3440"/><line x1="10" y1="12" x2="18" y2="12" stroke="#2d3440"/>',
+  iconDo: '<circle cx="11" cy="10" r="6" fill="#c96a4f" stroke="#2d3440" stroke-width="1"/><circle cx="20" cy="15" r="4" fill="#d99a86" stroke="#2d3440" stroke-width="1"/>',
+  iconCheck: '<circle cx="12" cy="9" r="6" fill="#dbe9f5" stroke="#2d3440" stroke-width="1.6"/><line x1="16.5" y1="13.5" x2="22" y2="19" stroke="#2d3440" stroke-width="2.4" stroke-linecap="round"/>',
+  text: '<text x="14" y="15" text-anchor="middle" font-family="Georgia, serif" font-size="16" font-weight="600" fill="#2d3440">T</text>',
+  iconResult: '<circle cx="14" cy="10" r="7" fill="none" stroke="#5f7d4d" stroke-width="2.4"/><circle cx="14" cy="10" r="3" fill="#5f7d4d"/>'
 };
 const KEY = 'flow-canvas-prototype-v1';
 // Library nodes have a fixed look and their label sits below the shape.
-const LIBRARY_NODES = ['startEvent', 'intermediateEvent', 'endEvent', 'gateway', 'task'];
-const FIXED_LOOK = ['lane', ...LIBRARY_NODES];
+const LIBRARY_NODES = ['startEvent', 'intermediateEvent', 'endEvent', 'gateway', 'task', 'iconIdea', 'iconPlan', 'iconDo', 'iconCheck', 'iconResult'];
+// Step bands are numbered in order and use the infographic's colours.
+const BAND_COLORS = ['#e0a94a', '#7d9b6b', '#d4705b', '#6a97b0', '#8e9499'];
+const BAND_TINTS = ['#f7e6bf', '#d6e3cb', '#f1d2ca', '#d3e5ef', '#e1e4e7'];
+const FIXED_LOOK = ['lane', 'stepBand', 'chevron', ...LIBRARY_NODES];
 const PALETTE_ORDER = ['startEvent', 'task', 'gateway', 'intermediateEvent', 'endEvent', 'flow',
-  'start', 'step', 'decision', 'document', 'data', 'role', 'note', 'lane', 'laneGroup'];
+  'text', 'stepBand', 'chevron', 'iconIdea', 'iconPlan', 'iconDo', 'iconCheck', 'iconResult',
+  'start', 'step', 'role', 'note', 'lane', 'laneGroup'];
 
 let nodes = [], edges = [], sel = null;
 let view = { x: 0, y: 0, z: 1 };
@@ -132,14 +155,17 @@ let gestureActive = false, typingEdit = false, restoring = false, current = null
 let lastLaneDown = { id: null, t: 0, x: 0, y: 0 };
 const undoStack = [], redoStack = [];
 const snapshotStr = () => JSON.stringify({ nodes, edges });
+let lastWasTyping = false;
 function recordHistory(prev) {
   const t = Date.now();
-  // typing in a label is grouped: one undo step per pause, not per key
-  if (typingEdit && t - lastPush < 1000) return;
+  // typing in a label is grouped: one undo step per pause, not per key.
+  // Only typing joins typing; a label edit right after a move stays its own step.
+  if (typingEdit && lastWasTyping && t - lastPush < 1000) { lastPush = t; return; }
   undoStack.push(prev);
   if (undoStack.length > 100) undoStack.shift();
   redoStack.length = 0;
   lastPush = t;
+  lastWasTyping = typingEdit;
 }
 function undo() {
   if (!undoStack.length) return;
@@ -238,6 +264,7 @@ function cleanFlow(data) {
       id: n.id, type: n.type, x: n.x, y: n.y, w: n.w, h: n.h,
       label: String(n.label ?? ''),
       ...(typeof n.group === 'string' ? { group: n.group } : {}),
+      ...(Number.isInteger(n.num) ? { num: n.num } : {}),
       color: isKnown(COLORS, n.color) ? n.color : DEFAULT_COLOR[n.type]
     };
   });
@@ -277,6 +304,11 @@ function laneSvg(n, ex) {
 
 // Library nodes: icon drawn in the shape, label underneath.
 const LIBRARY_ICON = {
+  iconIdea: (x, y, w, h, cx, cy) => `<g stroke="#2d3440" stroke-width="2.5" stroke-linecap="round"><line x1="${cx}" y1="${cy - 34}" x2="${cx}" y2="${cy - 28}"/><line x1="${cx - 18}" y1="${cy - 26}" x2="${cx - 14}" y2="${cy - 21}"/><line x1="${cx + 18}" y1="${cy - 26}" x2="${cx + 14}" y2="${cy - 21}"/></g><circle cx="${cx}" cy="${cy - 8}" r="17" fill="#f6b73c" stroke="#2d3440" stroke-width="2.5"/><rect x="${cx - 9}" y="${cy + 10}" width="18" height="11" rx="2" fill="#2d3440"/>`,
+  iconPlan: (x, y, w, h, cx, cy) => `<rect x="${cx - 22}" y="${cy - 28}" width="44" height="56" rx="6" fill="#ffffff" stroke="#2d3440" stroke-width="2.5"/><g stroke="#2d3440" stroke-width="2.5" stroke-linecap="round"><line x1="${cx - 4}" y1="${cy - 12}" x2="${cx + 12}" y2="${cy - 12}"/><line x1="${cx - 4}" y1="${cy + 2}" x2="${cx + 12}" y2="${cy + 2}"/><line x1="${cx - 4}" y1="${cy + 16}" x2="${cx + 12}" y2="${cy + 16}"/></g><g fill="#5f7d4d"><circle cx="${cx - 12}" cy="${cy - 12}" r="3"/><circle cx="${cx - 12}" cy="${cy + 2}" r="3"/><circle cx="${cx - 12}" cy="${cy + 16}" r="3"/></g>`,
+  iconDo: (x, y, w, h, cx, cy) => `<circle cx="${cx - 6}" cy="${cy - 4}" r="19" fill="none" stroke="#c96a4f" stroke-width="9" stroke-dasharray="6 5"/><circle cx="${cx - 6}" cy="${cy - 4}" r="15" fill="#c96a4f" stroke="#2d3440" stroke-width="2"/><circle cx="${cx - 6}" cy="${cy - 4}" r="5" fill="#f1d2ca" stroke="#2d3440" stroke-width="2"/><circle cx="${cx + 18}" cy="${cy + 16}" r="10" fill="none" stroke="#d99a86" stroke-width="6" stroke-dasharray="4 4"/><circle cx="${cx + 18}" cy="${cy + 16}" r="7" fill="#d99a86" stroke="#2d3440" stroke-width="2"/>`,
+  iconCheck: (x, y, w, h, cx, cy) => `<circle cx="${cx - 6}" cy="${cy - 6}" r="18" fill="#dbe9f5" stroke="#2d3440" stroke-width="4"/><line x1="${cx + 7}" y1="${cy + 7}" x2="${cx + 24}" y2="${cy + 24}" stroke="#2d3440" stroke-width="7" stroke-linecap="round"/>`,
+  iconResult: (x, y, w, h, cx, cy) => `<circle cx="${cx}" cy="${cy}" r="28" fill="none" stroke="#5f7d4d" stroke-width="6"/><circle cx="${cx}" cy="${cy}" r="16" fill="none" stroke="#5f7d4d" stroke-width="6"/><circle cx="${cx}" cy="${cy}" r="5" fill="#5f7d4d"/><line x1="${cx}" y1="${cy}" x2="${cx + 24}" y2="${cy - 24}" stroke="#7b2b2b" stroke-width="3"/><polygon points="${cx + 20},${cy - 28} ${cx + 30},${cy - 26} ${cx + 26},${cy - 16}" fill="#7b2b2b"/>`,
   startEvent: (x, y, w, h, cx, cy) => `<circle cx="${cx}" cy="${cy}" r="30" fill="#e4f5e8" stroke="#5aa872" stroke-width="3"/><polygon points="${cx - 9},${cy - 13} ${cx + 13},${cy} ${cx - 9},${cy + 13}" fill="#5aa872"/>`,
   intermediateEvent: (x, y, w, h, cx, cy) => `<circle cx="${cx}" cy="${cy}" r="30" fill="#eee9fb" stroke="#7b5fc9" stroke-width="3"/><circle cx="${cx}" cy="${cy}" r="22" fill="none" stroke="#7b5fc9" stroke-width="1.5"/><path d="M${cx} ${cy - 10} V${cy} H${cx + 7}" fill="none" stroke="#7b5fc9" stroke-width="2.5" stroke-linecap="round"/>`,
   endEvent: (x, y, w, h, cx, cy) => `<circle cx="${cx}" cy="${cy}" r="30" fill="#fbe4e4" stroke="#b42318" stroke-width="4"/><rect x="${cx - 11}" y="${cy - 11}" width="22" height="22" rx="3" fill="#b42318"/>`,
@@ -301,7 +333,63 @@ function libraryNodeSvg(n, ex) {
   return out + '</g>';
 }
 
+// A numbered step band: coloured number tab on the left, label on a light band.
+function stepBandSvg(n, ex) {
+  const { x, y, w, h } = n, idx = ((n.num || 1) - 1) % BAND_COLORS.length;
+  const selected = ex.interactive && sel && sel.kind === 'node' && sel.id === n.id;
+  let out = `<g data-node="${esc(n.id)}" class="node${selected ? ' sel' : ''}">`;
+  if (selected) out += `<rect class="sel-box" x="${x - 5}" y="${y - 5}" width="${w + 10}" height="${h + 10}" rx="${h / 2 + 4}"/>`;
+  out += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}" fill="${BAND_TINTS[idx]}"/>`;
+  out += `<rect x="${x}" y="${y}" width="${h}" height="${h}" rx="${h / 2}" fill="${BAND_COLORS[idx]}"/>`;
+  out += `<text x="${x + h / 2}" y="${y + h / 2}" font-family="system-ui, sans-serif" font-size="32" font-weight="700" fill="#ffffff" text-anchor="middle" dominant-baseline="middle" pointer-events="none">${n.num || 1}</text>`;
+  const lines = wrapLines(n.label, w - h - 40), lh = 19, cy = y + h / 2, x0 = x + h + 18;
+  out += `<text font-family="system-ui, sans-serif" font-size="16" font-weight="600" fill="#1d2330" dominant-baseline="middle" pointer-events="none">` +
+    lines.map((t, i) => `<tspan x="${x0}" y="${cy - (lines.length - 1) * lh / 2 + i * lh}">${esc(t)}</tspan>`).join('') + '</text>';
+  if (ex.interactive) {
+    for (const side of ['top', 'right', 'bottom', 'left']) {
+      const p = portPt(n, side);
+      out += `<circle class="handle" cx="${p.x}" cy="${p.y}" r="6" data-port="${side}" data-owner="${esc(n.id)}"/>`;
+    }
+  }
+  return out + '</g>';
+}
+
+// A chevron: an arrow-shaped step with a notch on the left.
+function chevronSvg(n, ex) {
+  const { x, y, w, h } = n, hh = h / 2;
+  const selected = ex.interactive && sel && sel.kind === 'node' && sel.id === n.id;
+  let out = `<g data-node="${esc(n.id)}" class="node${selected ? ' sel' : ''}">`;
+  if (selected) out += `<rect class="sel-box" x="${x - 5}" y="${y - 5}" width="${w + 10}" height="${h + 10}" rx="6"/>`;
+  out += `<path d="M${x} ${y} H${x + w - hh} L${x + w} ${y + hh} L${x + w - hh} ${y + h} H${x} L${x + hh} ${y + hh} Z" fill="#dbe6f2" stroke="#4a7bbd" stroke-width="2" stroke-linejoin="round"/>`;
+  const lines = wrapLines(n.label, w - h - 20), lh = 18, cx = x + w / 2, cy = y + h / 2;
+  out += `<text font-family="system-ui, sans-serif" font-size="15" font-weight="600" fill="#1d2330" text-anchor="middle" dominant-baseline="middle" pointer-events="none">` +
+    lines.map((t, i) => `<tspan x="${cx}" y="${cy - (lines.length - 1) * lh / 2 + i * lh}">${esc(t)}</tspan>`).join('') + '</text>';
+  if (ex.interactive) {
+    for (const side of ['top', 'right', 'bottom', 'left']) {
+      const p = portPt(n, side);
+      out += `<circle class="handle" cx="${p.x}" cy="${p.y}" r="6" data-port="${side}" data-owner="${esc(n.id)}"/>`;
+    }
+  }
+  return out + '</g>';
+}
+
+// Free text: no box, border or connection points. The transparent rectangle keeps it clickable and draggable.
+function freeTextSvg(n, ex) {
+  const { x, y, w, h } = n;
+  const selected = ex.interactive && sel && sel.kind === 'node' && sel.id === n.id;
+  let out = `<g data-node="${esc(n.id)}" class="node${selected ? ' sel' : ''}">`;
+  if (selected) out += `<rect class="sel-box" x="${x - 5}" y="${y - 5}" width="${w + 10}" height="${h + 10}" rx="6"/>`;
+  out += `<rect class="hit" x="${x}" y="${y}" width="${w}" height="${h}" fill="transparent"/>`;
+  const lines = wrapLines(n.label, textWidth(n)), lh = 22, cx = x + w / 2, cy = y + h / 2;
+  out += `<text font-family="system-ui, sans-serif" font-size="18" font-weight="500" fill="#1d2330" text-anchor="middle" dominant-baseline="middle" pointer-events="none">` +
+    lines.map((t, i) => `<tspan x="${cx}" y="${cy - (lines.length - 1) * lh / 2 + i * lh}">${esc(t)}</tspan>`).join('') + '</text>';
+  return out + '</g>';
+}
+
 function nodeSvg(n, ex) {
+  if (n.type === 'text') return freeTextSvg(n, ex);
+  if (n.type === 'stepBand') return stepBandSvg(n, ex);
+  if (n.type === 'chevron') return chevronSvg(n, ex);
   if (LIBRARY_NODES.includes(n.type)) return libraryNodeSvg(n, ex);
   if (n.type === 'lane') return laneSvg(n, ex);
   const selected = ex.interactive && sel && sel.kind === 'node' && sel.id === n.id;
@@ -372,6 +460,15 @@ function edgeSvg(e, ex) {
 }
 
 // ---------- render & persistence ----------
+// Show the label bar only while a shape is selected; keep its text in step with the shape.
+function syncLabelBar() {
+  const bar = $('labelBar'), input = $('labelInput');
+  if (!bar || !input) return;
+  const n = sel && sel.kind === 'node' ? byId(sel.id) : null;
+  bar.style.display = n ? 'flex' : 'none';
+  if (n && document.activeElement !== input) input.value = n.label || '';
+}
+
 function render() {
   if (sel && !(sel.kind === 'node' ? byId(sel.id) : edges.find(e => e.id === sel.id))) sel = null;
   let out = '<rect class="gridbg" x="-20000" y="-20000" width="40000" height="40000" fill="url(#grid)"/>';
@@ -391,6 +488,7 @@ function render() {
   }
   typingEdit = false;
   save();
+  syncLabelBar();
 }
 function applyView() {
   world.setAttribute('transform', `translate(${view.x} ${view.y}) scale(${view.z})`);
@@ -503,6 +601,7 @@ function createNode(type, cx, cy, free = false) {
   if (free) ({ x, y } = type === 'lane' ? freeLaneSpot(x, y, w, h) : freeSpot(x, y, w, h));
   const n = { id: uid('n'), type, x, y, w, h, label: LABELS[type], color: DEFAULT_COLOR[type] };
   fitNode(n);
+  if (type === 'stepBand') n.num = nodes.filter(m => m.type === 'stepBand').length + 1;
   nodes.push(n);
   sel = { kind: 'node', id: n.id };
   render(); updateProps();
@@ -613,12 +712,12 @@ svg.addEventListener('pointerdown', e => {
   if (nodeEl) {
     const n = byId(nodeEl.dataset.node);
     sel = { kind: 'node', id: n.id };
-    if (n.type === 'lane') {
-      // two quick clicks on a swimlane open its label for editing
+    {
+      // two quick clicks on any shape open its label for editing
       const dbl = lastLaneDown.id === n.id && Date.now() - lastLaneDown.t < 450 &&
         Math.hypot(e.clientX - lastLaneDown.x, e.clientY - lastLaneDown.y) < 8;
       lastLaneDown = dbl ? { id: null, t: 0, x: 0, y: 0 } : { id: n.id, t: Date.now(), x: e.clientX, y: e.clientY };
-      if (dbl) setTimeout(() => editLaneLabel(n), 0);
+      if (dbl) setTimeout(() => focusLabelBar(n), 0);
     }
     const lanes = n.type === 'lane' ? laneGroupOf(n) : [];
     drag = { id: n.id, dx: w.x - n.x, dy: w.y - n.y, lanes: lanes.map(m => m.id),
@@ -709,33 +808,38 @@ svg.addEventListener('dblclick', () => {
   if (t) { t.focus(); t.select(); }
 });
 
-// Edit a swimlane's label in place, on its label strip.
-function editLaneLabel(n) {
-  document.getElementById('laneEdit')?.remove();
-  const strip = document.querySelector(`g[data-node="${n.id}"] rect[fill="#8e9499"]`);
-  if (!strip) return;
-  const sr = $('stage').getBoundingClientRect(), hr = strip.getBoundingClientRect();
-  const ta = document.createElement('textarea');
-  ta.id = 'laneEdit';
-  ta.value = n.label;
-  ta.style.cssText = `position:absolute; left:${hr.right - sr.left + 8}px; top:${hr.top - sr.top}px; width:220px; min-height:64px; z-index:5;
-    font:inherit; font-size:14px; padding:8px; border:1px solid #2f6fed; border-radius:8px; background:#fff; box-shadow:0 6px 20px rgba(40,50,90,.18);`;
-  $('stage').appendChild(ta);
-  ta.focus(); ta.select();
-  let done = false;
-  const finish = keep => {
-    if (done) return;
-    done = true;
-    if (keep && ta.value.trim() !== '' && ta.value !== n.label) { n.label = ta.value; render(); }
-    ta.remove();
-    updateProps();
-  };
-  ta.addEventListener('blur', () => finish(true));
-  ta.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); finish(true); }
-    if (e.key === 'Escape') { e.preventDefault(); finish(false); }
-  });
+// Edit the selected shape's label in the label bar on the canvas.
+// typed: a letter that started the edit, which replaces the label.
+let barStart = null; // the label when editing began, so Escape can put it back
+function focusLabelBar(n, typed = null) {
+  const input = $('labelInput');
+  if (!n) return;
+  barStart = { id: n.id, label: n.label || '' };
+  input.value = typed !== null ? typed : (n.label || '');
+  input.focus();
+  if (typed === null) input.select(); else input.setSelectionRange(input.value.length, input.value.length);
+  input.dispatchEvent(new Event('input'));
 }
+
+// The label bar edits the selected shape as you type.
+$('labelInput').addEventListener('input', e => {
+  const n = sel && sel.kind === 'node' ? byId(sel.id) : null;
+  if (!n) return;
+  n.label = e.target.value;
+  fitNode(n);
+  typingEdit = true;
+  render();
+  typingEdit = false;
+});
+$('labelInput').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); $('labelInput').blur(); }
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    const n = barStart && byId(barStart.id);
+    if (n && n.label !== barStart.label) { n.label = barStart.label; fitNode(n); render(); }
+    $('labelInput').blur();
+  }
+});
 
 // ---------- palette & drop ----------
 $('palette').innerHTML = PALETTE_ORDER.map(t =>
@@ -775,6 +879,15 @@ document.addEventListener('keydown', e => {
   }
   if ((e.key === 'Delete' || e.key === 'Backspace') && sel) deleteSel();
   if (e.key === 'Escape') { sel = null; render(); updateProps(); }
+  // a selected shape: Enter or F2 edits its label; typing a letter starts a new label
+  const selNode = sel && sel.kind === 'node' && byId(sel.id);
+  if (selNode && !e.altKey) {
+    const printable = e.key.length === 1 && !e.ctrlKey && !e.metaKey;
+    if (e.key === 'Enter' || e.key === 'F2' || printable) {
+      e.preventDefault();
+      focusLabelBar(selNode, printable ? e.key : null);
+    }
+  }
 });
 
 // ---------- toolbar ----------
