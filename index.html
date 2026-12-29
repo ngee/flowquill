@@ -57,6 +57,7 @@
   <button id="gridBtn" class="on">Grid &amp; snap</button>
   <button id="propsBtn" class="on">Properties</button>
   <div class="spacer"></div>
+  <button id="exampleBtn">Example</button>
   <button id="newBtn">New</button>
   <button id="svgBtn">Export SVG</button>
   <button id="pngBtn">Export PNG</button>
@@ -607,6 +608,43 @@ $('gridBtn').onclick = () => {
   snapOn = !snapOn;
   $('gridBtn').classList.toggle('on', snapOn);
   svg.classList.toggle('nogrid', !snapOn);
+};
+// A small order-handling workflow across three swimlanes, using the library shapes.
+function exampleFlow() {
+  const lane = (id, y, label) => ({ id, type: 'lane', x: 80, y, w: 900, h: 120, label, color: 'grey' });
+  const node = (id, type, x, y, label) => {
+    const [w, h] = SIZES[type];
+    return { id, type, x, y, w, h, label, color: DEFAULT_COLOR[type] };
+  };
+  const seq = (id, from, to) => ({ id, from, to, style: 'sequence' });
+  return cleanFlow({
+    nodes: [
+      lane('lane-customer', 120, 'Customer'),
+      lane('lane-sales', 260, 'Sales'),
+      lane('lane-warehouse', 400, 'Warehouse'),
+      node('ex-start', 'startEvent', 130, 148, 'Order received'),
+      node('ex-submit', 'task', 230, 145, 'Submit order'),
+      node('ex-check', 'task', 420, 285, 'Check stock'),
+      node('ex-gateway', 'gateway', 620, 284, 'In stock?'),
+      node('ex-restock', 'task', 740, 285, 'Request restock'),
+      node('ex-reserve', 'task', 740, 420, 'Reserve items'),
+      node('ex-end', 'endEvent', 910, 428, 'Order shipped')
+    ],
+    edges: [
+      seq('ex-e1', 'ex-start', 'ex-submit'),
+      seq('ex-e2', 'ex-submit', 'ex-check'),
+      seq('ex-e3', 'ex-check', 'ex-gateway'),
+      seq('ex-e4', 'ex-gateway', 'ex-reserve'),
+      seq('ex-e5', 'ex-gateway', 'ex-restock'),
+      seq('ex-e7', 'ex-reserve', 'ex-end')
+    ]
+  });
+}
+$('exampleBtn').onclick = () => {
+  if (nodes.length && !confirm('Replace the current diagram with the example?')) return;
+  const ex = exampleFlow();
+  nodes = ex.nodes; edges = ex.edges; sel = null;
+  render(); updateProps(); fit();
 };
 $('newBtn').onclick = () => {
   if (!nodes.length || confirm('Clear the canvas?')) { nodes = []; edges = []; sel = null; render(); updateProps(); fit(); }
