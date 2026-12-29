@@ -57,6 +57,8 @@
   <button id="gridBtn" class="on">Grid &amp; snap</button>
   <button id="propsBtn" class="on">Properties</button>
   <div class="spacer"></div>
+  <button id="undoBtn">Undo</button>
+  <button id="redoBtn">Redo</button>
   <button id="exampleBtn">Example</button>
   <button id="newBtn">New</button>
   <button id="svgBtn">Export SVG</button>
@@ -94,7 +96,7 @@ const GRID = 20;
 const SIZES = { start: [120, 50], step: [150, 70], decision: [120, 90], document: [140, 70], data: [150, 70], role: [150, 70], note: [170, 50], lane: [900, 120],
   startEvent: [64, 64], intermediateEvent: [64, 64], endEvent: [64, 64], gateway: [72, 72], task: [150, 80] };
 const LABELS = { start: 'Start / End', step: 'Process step', decision: 'Decision', document: 'Document', data: 'Data / Input', role: 'Person / Role', note: 'Note', lane: 'Swimlane',
-  startEvent: 'Start event', intermediateEvent: 'Intermediate event', endEvent: 'End event', gateway: 'Gateway', task: 'Task', flow: 'Sequence flow' };
+  startEvent: 'Start event', intermediateEvent: 'Intermediate event', endEvent: 'End event', gateway: 'Gateway', task: 'Task', flow: 'Sequence flow', laneGroup: 'Swimlane group' };
 const COLORS = { white: '#ffffff', blue: '#dbe8ff', green: '#d8f5e1', yellow: '#fff1bf', red: '#ffd9d6', grey: '#e6e9ee' };
 const DEFAULT_COLOR = { start: 'green', step: 'white', decision: 'yellow', document: 'white', data: 'blue', role: 'grey', note: 'white', lane: 'grey', startEvent: 'white', intermediateEvent: 'white', endEvent: 'white', gateway: 'white', task: 'white' };
 const ICONS = {
@@ -111,19 +113,52 @@ const ICONS = {
   endEvent: '<circle cx="14" cy="10" r="8" fill="#fbe4e4" stroke="#b42318" stroke-width="2.4"/><rect x="10" y="6" width="8" height="8" rx="1.5" fill="#b42318"/>',
   gateway: '<polygon points="14,1 27,10 14,19 1,10" fill="#fdf1d2" stroke="#d9962b" stroke-width="1.5"/><path d="M11 7 L17 13 M17 7 L11 13" stroke="#d9962b" stroke-width="1.8"/>',
   task: '<rect x="1.5" y="3" width="25" height="14" rx="3" fill="#e3ecf8" stroke="#4a7bbd" stroke-width="1.5"/>',
-  flow: '<line x1="2" y1="10" x2="20" y2="10" stroke="#3d6fa8" stroke-width="2.5"/><polygon points="19,5 27,10 19,15" fill="#3d6fa8"/>'
+  flow: '<line x1="2" y1="10" x2="20" y2="10" stroke="#3d6fa8" stroke-width="2.5"/><polygon points="19,5 27,10 19,15" fill="#3d6fa8"/>',
+  laneGroup: '<rect x="1" y="1" width="26" height="5" rx="1.5" fill="#dcdfe2" stroke="#8e9499" stroke-width="1"/><rect x="1" y="7.5" width="26" height="5" rx="1.5" fill="#dcdfe2" stroke="#8e9499" stroke-width="1"/><rect x="1" y="14" width="26" height="5" rx="1.5" fill="#dcdfe2" stroke="#8e9499" stroke-width="1"/>'
 };
 const KEY = 'flow-canvas-prototype-v1';
 // Library nodes have a fixed look and their label sits below the shape.
 const LIBRARY_NODES = ['startEvent', 'intermediateEvent', 'endEvent', 'gateway', 'task'];
 const FIXED_LOOK = ['lane', ...LIBRARY_NODES];
 const PALETTE_ORDER = ['startEvent', 'task', 'gateway', 'intermediateEvent', 'endEvent', 'flow',
-  'start', 'step', 'decision', 'document', 'data', 'role', 'note', 'lane'];
+  'start', 'step', 'decision', 'document', 'data', 'role', 'note', 'lane', 'laneGroup'];
 
 let nodes = [], edges = [], sel = null;
 let view = { x: 0, y: 0, z: 1 };
 let snapOn = true;
 let drag = null, conn = null, pan = null, resize = null;
+// Undo/redo: snapshots are taken between gestures, not during drags.
+let gestureActive = false, typingEdit = false, restoring = false, current = null, lastPush = 0;
+let lastLaneDown = { id: null, t: 0, x: 0, y: 0 };
+const undoStack = [], redoStack = [];
+const snapshotStr = () => JSON.stringify({ nodes, edges });
+function recordHistory(prev) {
+  const t = Date.now();
+  // typing in a label is grouped: one undo step per pause, not per key
+  if (typingEdit && t - lastPush < 1000) return;
+  undoStack.push(prev);
+  if (undoStack.length > 100) undoStack.shift();
+  redoStack.length = 0;
+  lastPush = t;
+}
+function undo() {
+  if (!undoStack.length) return;
+  redoStack.push(snapshotStr());
+  applySnapshot(undoStack.pop());
+}
+function redo() {
+  if (!redoStack.length) return;
+  undoStack.push(snapshotStr());
+  applySnapshot(redoStack.pop());
+}
+function applySnapshot(str) {
+  const d = JSON.parse(str);
+  nodes = d.nodes; edges = d.edges; sel = null;
+  restoring = true;
+  render(); updateProps();
+  restoring = false;
+  current = str;
+}
 
 const $ = id => document.getElementById(id);
 const svg = $('canvas');
@@ -202,13 +237,14 @@ function cleanFlow(data) {
     return {
       id: n.id, type: n.type, x: n.x, y: n.y, w: n.w, h: n.h,
       label: String(n.label ?? ''),
+      ...(typeof n.group === 'string' ? { group: n.group } : {}),
       color: isKnown(COLORS, n.color) ? n.color : DEFAULT_COLOR[n.type]
     };
   });
   const ids = new Set(nodesOut.map(n => n.id));
   const edgesOut = (Array.isArray(data.edges) ? data.edges : [])
     .filter(e => e && typeof e.id === 'string' && ids.has(e.from) && ids.has(e.to))
-    .map(e => ({ id: e.id, from: e.from, to: e.to, ...(e.style === 'sequence' ? { style: 'sequence' } : {}) }));
+    .map(e => ({ id: e.id, from: e.from, to: e.to, ...(e.style === 'sequence' ? { style: 'sequence' } : {}), ...(e.label ? { label: String(e.label) } : {}) }));
   return { nodes: nodesOut, edges: edgesOut };
 }
 
@@ -231,6 +267,8 @@ function laneSvg(n, ex) {
   const tspans = lines.map((t, i) => `<tspan x="${cx}" y="${cy - (lines.length - 1) * lh / 2 + i * lh}">${esc(t)}</tspan>`).join('');
   out += `<text transform="rotate(-90 ${cx} ${cy})" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle" dominant-baseline="middle" pointer-events="none">${tspans}</text>\n`;
   if (ex.interactive) {
+    // "+" on the label strip: adds a swimlane below this one (or below the group)
+    out += `<g class="lane-add" data-add="1" data-owner="${esc(n.id)}"><circle cx="${cx}" cy="${y + h - 11}" r="8" fill="#ffffff" stroke="#8e9499" stroke-width="1.2"/><text x="${cx}" y="${y + h - 10.5}" text-anchor="middle" dominant-baseline="middle" font-family="system-ui, sans-serif" font-size="14" font-weight="600" fill="#56627a" pointer-events="none">+</text></g>`;
     out += `<circle class="handle" cx="${x + w}" cy="${y + h / 2}" r="6" data-resize="w" data-owner="${esc(n.id)}"/>`;
     out += `<circle class="handle" cx="${x + HW + GAP + (w - HW - GAP) / 2}" cy="${y + h}" r="6" data-resize="h" data-owner="${esc(n.id)}"/>`;
   }
@@ -305,6 +343,13 @@ function nodeSvg(n, ex) {
   return out + '</g>';
 }
 
+// Midpoint of a connector's elbow path, where its label sits.
+function edgeMid(a, b) {
+  const [sa, sb] = sidesFor(a, b);
+  const p = portPt(a, sa), q = portPt(b, sb);
+  // the elbow's middle segment is centred between the two ends in both orientations
+  return { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
+}
 function edgeSvg(e, ex) {
   const a = byId(e.from), b = byId(e.to);
   if (!a || !b) return '';
@@ -316,6 +361,13 @@ function edgeSvg(e, ex) {
   const marker = seq ? 'arrowSeq' : 'arrow';
   let out = `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="${width}" stroke-linejoin="round" marker-end="url(#${marker})"/>`;
   if (ex.interactive) out += `<path class="edge-hit" data-edge="${esc(e.id)}" d="${d}"/>`;
+  if (e.label) {
+    const m = edgeMid(a, b);
+    measureCtx.font = '500 13px system-ui, -apple-system, "Segoe UI", sans-serif';
+    const tw = measureCtx.measureText(e.label).width + 14;
+    out += `<g pointer-events="none"><rect x="${m.x - tw / 2}" y="${m.y - 11}" width="${tw}" height="22" rx="6" fill="#ffffff" stroke="#c9d1dd" stroke-width="1"/>` +
+      `<text x="${m.x}" y="${m.y}" font-family="system-ui, sans-serif" font-size="13" font-weight="500" fill="#1d2330" text-anchor="middle" dominant-baseline="middle">${esc(e.label)}</text></g>`;
+  }
   return out;
 }
 
@@ -330,6 +382,14 @@ function render() {
     out += `<path d="M${conn.start.x} ${conn.start.y} L${conn.x} ${conn.y}" fill="none" stroke="#2f6fed" stroke-width="1.5" stroke-dasharray="5 4" pointer-events="none"/>`;
   }
   world.innerHTML = out;
+  if (!restoring && !gestureActive) {
+    const now = snapshotStr();
+    if (now !== current) {
+      if (current !== null) recordHistory(current);
+      current = now;
+    }
+  }
+  typingEdit = false;
   save();
 }
 function applyView() {
@@ -372,6 +432,15 @@ function freeSpot(x0, y0, w, h) {
   }
   return { x: snap(x0), y: snap(y0) };
 }
+// The swimlanes that move, resize, and delete together with this one.
+function laneGroupOf(lane) {
+  return lane.group ? nodes.filter(m => m.type === 'lane' && m.group === lane.group) : [lane];
+}
+// True if the moving lanes (a group, or one lane) keep the gap from every other lane not in that group.
+function groupLaneFits(lane, x, y, movers) {
+  return !nodes.some(o => o.type === 'lane' && o !== lane && !movers.includes(o) &&
+    x < o.x + o.w + GRID && x + lane.w + GRID > o.x && y < o.y + o.h + GRID && y + lane.h + GRID > o.y);
+}
 // True if a swimlane at this position and size keeps the minimum gap from every other swimlane.
 function laneFits(lane, x, y, w, h) {
   return !nodes.some(o => o !== lane && o.type === 'lane' &&
@@ -382,6 +451,44 @@ function shapesOn(lane) {
   return nodes.filter(m => m.type !== 'lane' &&
     m.x + m.w / 2 > lane.x && m.x + m.w / 2 < lane.x + lane.w &&
     m.y + m.h / 2 > lane.y && m.y + m.h / 2 < lane.y + lane.h);
+}
+// Add a swimlane below the lowest one: to the group if this lane is grouped, otherwise on its own.
+function addLaneBelow(n) {
+  const grp = laneGroupOf(n);
+  const gid = n.group || uid('g');
+  const count = nodes.filter(m => m.type === 'lane').length;
+  let x = n.x, y;
+  if (n.group) {
+    // the group's lowest lane, unless another swimlane already sits there
+    y = snap(Math.max(...grp.map(m => m.y + m.h)) + GRID);
+    const clash = nodes.some(o => o.type === 'lane' && !grp.includes(o) &&
+      x < o.x + o.w + GRID && x + n.w + GRID > o.x && y < o.y + o.h + GRID && y + n.h + GRID > o.y);
+    if (clash) ({ x, y } = freeLaneSpot(x, y, n.w, n.h));
+  } else {
+    // a standalone lane: below the lowest swimlane on the canvas
+    ({ x, y } = freeLaneSpot(x, n.y, n.w, n.h));
+  }
+  const lane = { id: uid('n'), type: 'lane', x, y, w: n.w, h: n.h, label: `Swimlane ${count + 1}`, color: 'grey' };
+  if (n.group) lane.group = gid;
+  nodes.push(lane);
+  sel = { kind: 'node', id: lane.id };
+  render(); updateProps();
+}
+// Three swimlanes created together as one group.
+function createLaneGroup() {
+  const gid = uid('g');
+  const [w, h] = SIZES.lane;
+  const r = svg.getBoundingClientRect();
+  const c = toWorld(r.left + r.width / 2, r.top + r.height / 2);
+  let first = null;
+  for (let i = 1; i <= 3; i++) {
+    const { x, y } = freeLaneSpot(c.x - w / 2, c.y - h / 2, w, h);
+    const lane = { id: uid('n'), type: 'lane', x, y, w, h, label: `Swimlane ${i}`, color: 'grey', group: gid };
+    nodes.push(lane);
+    first = first || lane;
+  }
+  sel = { kind: 'node', id: first.id };
+  render(); updateProps();
 }
 // Stack a new swimlane directly below the lowest existing lane, one grid step apart.
 function freeLaneSpot(x0, y0, w, h) {
@@ -409,8 +516,10 @@ function addEdge(from, to) {
 function deleteSel() {
   if (!sel) return;
   if (sel.kind === 'node') {
-    nodes = nodes.filter(n => n.id !== sel.id);
-    edges = edges.filter(e => e.from !== sel.id && e.to !== sel.id);
+    const n = byId(sel.id);
+    const ids = n ? laneGroupOf(n).map(m => m.id) : [sel.id];
+    nodes = nodes.filter(m => !ids.includes(m.id));
+    edges = edges.filter(e => !ids.includes(e.from) && !ids.includes(e.to));
   } else {
     edges = edges.filter(e => e.id !== sel.id);
   }
@@ -429,8 +538,11 @@ function updateProps() {
     box.innerHTML = `<p class="hint">Connector. Its ends dock automatically to the nearest side of each shape.</p>
     <h2>Style</h2>
     <select id="eStyle"><option value="">Standard</option><option value="sequence"${ed.style === 'sequence' ? ' selected' : ''}>Sequence flow</option></select>
+    <h2>Label</h2>
+    <input id="eLabel" value="${esc(ed.label || '')}" placeholder="e.g. Yes / No" style="width:100%;font:inherit;font-size:13px;padding:6px;border:1px solid #cfd5de;border-radius:6px">
     <p style="margin-top:12px"><button id="delBtn" class="danger">Delete connector</button></p>`;
     $('eStyle').onchange = ev => { ed.style = ev.target.value || undefined; render(); };
+    $('eLabel').oninput = ev => { ed.label = ev.target.value || undefined; typingEdit = true; render(); };
     $('delBtn').onclick = deleteSel;
     return;
   }
@@ -444,7 +556,7 @@ function updateProps() {
     ${FIXED_LOOK.includes(n.type) ? '' : `<h2>Color</h2>
     <div class="swatches">${Object.entries(COLORS).map(([k, v]) => `<button class="sw${n.color === k ? ' on' : ''}" data-color="${k}" style="background:${v}" title="${k}"></button>`).join('')}</div>`}
     <p style="margin-top:12px"><button id="delBtn" class="danger">Delete shape</button></p>`;
-  $('pLabel').oninput = ev => { n.label = ev.target.value; fitNode(n); render(); };
+  $('pLabel').oninput = ev => { n.label = ev.target.value; fitNode(n); typingEdit = true; render(); };
   $('pType').onchange = ev => {
     const cxy = { x: n.x + n.w / 2, y: n.y + n.h / 2 };
     n.type = ev.target.value;
@@ -455,15 +567,35 @@ function updateProps() {
   };
   box.querySelectorAll('.sw').forEach(b => b.onclick = () => { n.color = b.dataset.color; render(); updateProps(); });
   $('delBtn').onclick = deleteSel;
+  if (n.type === 'lane') {
+    box.insertAdjacentHTML('beforeend', `<p style="margin-top:12px"><button id="addLaneBtn">Add swimlane below</button></p>`);
+    $('addLaneBtn').onclick = () => addLaneBelow(n);
+  }
+  const grp = n.type === 'lane' ? laneGroupOf(n) : [];
+  if (grp.length > 1) {
+    box.insertAdjacentHTML('beforeend', '<h2>Swimlane group labels</h2>' +
+      grp.map(m => `<input class="glabel" data-id="${esc(m.id)}" value="${esc(m.label)}" style="width:100%;font:inherit;font-size:13px;padding:6px;margin-bottom:6px;border:1px solid #cfd5de;border-radius:6px">`).join(''));
+    box.querySelectorAll('.glabel').forEach(i => i.oninput = () => {
+      const m = byId(i.dataset.id);
+      if (m) { m.label = i.value; typingEdit = true; render(); }
+    });
+  }
 }
 
 // ---------- pointer interaction ----------
 svg.addEventListener('pointerdown', e => {
+  gestureActive = true;
   const hd = e.target.closest('[data-port]');
   const nodeEl = e.target.closest('[data-node]');
   const edgeEl = e.target.closest('[data-edge]');
   const w = toWorld(e.clientX, e.clientY);
   svg.setPointerCapture(e.pointerId);
+  const addEl = e.target.closest('[data-add]');
+  if (addEl) {
+    const lane = byId(addEl.dataset.owner);
+    if (lane) addLaneBelow(lane);
+    return;
+  }
   const rz = e.target.closest('[data-resize]');
   if (rz) {
     const n = byId(rz.dataset.owner);
@@ -481,7 +613,16 @@ svg.addEventListener('pointerdown', e => {
   if (nodeEl) {
     const n = byId(nodeEl.dataset.node);
     sel = { kind: 'node', id: n.id };
-    drag = { id: n.id, dx: w.x - n.x, dy: w.y - n.y, members: n.type === 'lane' ? shapesOn(n).map(m => m.id) : [] };
+    if (n.type === 'lane') {
+      // two quick clicks on a swimlane open its label for editing
+      const dbl = lastLaneDown.id === n.id && Date.now() - lastLaneDown.t < 450 &&
+        Math.hypot(e.clientX - lastLaneDown.x, e.clientY - lastLaneDown.y) < 8;
+      lastLaneDown = dbl ? { id: null, t: 0, x: 0, y: 0 } : { id: n.id, t: Date.now(), x: e.clientX, y: e.clientY };
+      if (dbl) setTimeout(() => editLaneLabel(n), 0);
+    }
+    const lanes = n.type === 'lane' ? laneGroupOf(n) : [];
+    drag = { id: n.id, dx: w.x - n.x, dy: w.y - n.y, lanes: lanes.map(m => m.id),
+      members: lanes.flatMap(l => shapesOn(l)).map(m => m.id) };
   } else if (edgeEl) {
     sel = { kind: 'edge', id: edgeEl.dataset.edge };
   } else {
@@ -498,7 +639,8 @@ svg.addEventListener('pointermove', e => {
     const w = toWorld(e.clientX, e.clientY);
     if (resize.mode === 'w') {
       const cw = Math.max(200, snap(w.x - n.x));
-      if (laneFits(n, n.x, n.y, cw, n.h)) n.w = cw;
+      const grp = laneGroupOf(n);
+      if (grp.every(l => laneFits(l, l.x, l.y, cw, l.h))) grp.forEach(l => { l.w = cw; });
     } else {
       const ch = Math.max(60, snap(w.y - n.y));
       if (laneFits(n, n.x, n.y, n.w, ch)) n.h = ch;
@@ -508,18 +650,21 @@ svg.addEventListener('pointermove', e => {
     const n = byId(drag.id);
     const w = toWorld(e.clientX, e.clientY);
     let nx = snap(w.x - drag.dx), ny = snap(w.y - drag.dy);
-    // a swimlane stops at the edge of another swimlane (it can still slide along it)
-    if (n.type === 'lane' && !laneFits(n, nx, ny, n.w, n.h)) {
-      if (laneFits(n, nx, n.y, n.w, n.h)) ny = n.y;
-      else if (laneFits(n, n.x, ny, n.w, n.h)) nx = n.x;
-      else { nx = n.x; ny = n.y; }
+    if (n.type === 'lane') {
+      // swimlanes stop at the edge of other swimlanes (they can still slide along them)
+      const movers = drag.lanes.map(byId).filter(Boolean);
+      const fits = (x, y) => movers.every(m => groupLaneFits(m, x + (m.x - n.x), y + (m.y - n.y), movers));
+      if (!fits(nx, ny)) {
+        if (fits(nx, n.y)) ny = n.y;
+        else if (fits(n.x, ny)) nx = n.x;
+        else { nx = n.x; ny = n.y; }
+      }
     }
+    const dx = nx - n.x, dy = ny - n.y;
+    for (const id of drag.lanes) { const m = byId(id); if (m) { m.x += dx; m.y += dy; } }
     // a swimlane carries the shapes that were on it when the drag started
-    for (const id of drag.members) {
-      const m = byId(id);
-      if (m) { m.x += nx - n.x; m.y += ny - n.y; }
-    }
-    n.x = nx; n.y = ny;
+    for (const id of drag.members) { const m = byId(id); if (m) { m.x += dx; m.y += dy; } }
+    if (n.type !== 'lane') { n.x = nx; n.y = ny; }
     render();
   } else if (conn) {
     const w = toWorld(e.clientX, e.clientY);
@@ -533,6 +678,7 @@ svg.addEventListener('pointermove', e => {
 });
 
 function endPointer(e) {
+  gestureActive = false;
   if (conn) {
     const el = document.elementFromPoint(e.clientX, e.clientY);
     const target = el && el.closest('[data-node]');
@@ -563,12 +709,41 @@ svg.addEventListener('dblclick', () => {
   if (t) { t.focus(); t.select(); }
 });
 
+// Edit a swimlane's label in place, on its label strip.
+function editLaneLabel(n) {
+  document.getElementById('laneEdit')?.remove();
+  const strip = document.querySelector(`g[data-node="${n.id}"] rect[fill="#8e9499"]`);
+  if (!strip) return;
+  const sr = $('stage').getBoundingClientRect(), hr = strip.getBoundingClientRect();
+  const ta = document.createElement('textarea');
+  ta.id = 'laneEdit';
+  ta.value = n.label;
+  ta.style.cssText = `position:absolute; left:${hr.right - sr.left + 8}px; top:${hr.top - sr.top}px; width:220px; min-height:64px; z-index:5;
+    font:inherit; font-size:14px; padding:8px; border:1px solid #2f6fed; border-radius:8px; background:#fff; box-shadow:0 6px 20px rgba(40,50,90,.18);`;
+  $('stage').appendChild(ta);
+  ta.focus(); ta.select();
+  let done = false;
+  const finish = keep => {
+    if (done) return;
+    done = true;
+    if (keep && ta.value.trim() !== '' && ta.value !== n.label) { n.label = ta.value; render(); }
+    ta.remove();
+    updateProps();
+  };
+  ta.addEventListener('blur', () => finish(true));
+  ta.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); finish(true); }
+    if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+  });
+}
+
 // ---------- palette & drop ----------
 $('palette').innerHTML = PALETTE_ORDER.map(t =>
   `<div class="pal" draggable="true" data-type="${t}"><svg viewBox="0 0 28 20">${ICONS[t]}</svg>${LABELS[t]}</div>`).join('');
 document.querySelectorAll('.pal').forEach(p => {
   p.addEventListener('dragstart', e => e.dataTransfer.setData('text/plain', p.dataset.type));
   p.addEventListener('click', () => {
+    if (p.dataset.type === 'laneGroup') { createLaneGroup(); return; }
     if (p.dataset.type === 'flow') {
       // Sequence flow styles the selected connector rather than adding a shape
       const ed = sel && sel.kind === 'edge' && edges.find(e => e.id === sel.id);
@@ -593,6 +768,11 @@ svg.addEventListener('drop', e => {
 // ---------- keyboard ----------
 document.addEventListener('keydown', e => {
   if (e.target.matches('textarea, input, select')) return;
+  if (e.ctrlKey || e.metaKey) {
+    const k = e.key.toLowerCase();
+    if (k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); return; }
+    if ((k === 'z' && e.shiftKey) || k === 'y') { e.preventDefault(); redo(); return; }
+  }
   if ((e.key === 'Delete' || e.key === 'Backspace') && sel) deleteSel();
   if (e.key === 'Escape') { sel = null; render(); updateProps(); }
 });
@@ -616,7 +796,7 @@ function exampleFlow() {
     const [w, h] = SIZES[type];
     return { id, type, x, y, w, h, label, color: DEFAULT_COLOR[type] };
   };
-  const seq = (id, from, to) => ({ id, from, to, style: 'sequence' });
+  const seq = (id, from, to, label) => ({ id, from, to, style: 'sequence', ...(label ? { label } : {}) });
   return cleanFlow({
     nodes: [
       lane('lane-customer', 120, 'Customer'),
@@ -634,12 +814,14 @@ function exampleFlow() {
       seq('ex-e1', 'ex-start', 'ex-submit'),
       seq('ex-e2', 'ex-submit', 'ex-check'),
       seq('ex-e3', 'ex-check', 'ex-gateway'),
-      seq('ex-e4', 'ex-gateway', 'ex-reserve'),
-      seq('ex-e5', 'ex-gateway', 'ex-restock'),
+      seq('ex-e4', 'ex-gateway', 'ex-reserve', 'Yes'),
+      seq('ex-e5', 'ex-gateway', 'ex-restock', 'No'),
       seq('ex-e7', 'ex-reserve', 'ex-end')
     ]
   });
 }
+$('undoBtn').onclick = undo;
+$('redoBtn').onclick = redo;
 $('exampleBtn').onclick = () => {
   if (nodes.length && !confirm('Replace the current diagram with the example?')) return;
   const ex = exampleFlow();
