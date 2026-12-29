@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Flow Canvas (prototype)</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: linear-gradient(135deg, #dfe9ff 0%, #f1e8ff 50%, #ffe9f1 100%); color: #1d2330; font-size: 14px; line-height: 1.4; }
+  /* frosted glass panels */
+  .glass { background: rgba(255,255,255,.55); -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); border: 1px solid rgba(255,255,255,.7); border-radius: 14px; box-shadow: 0 4px 24px rgba(40,50,90,.12), inset 0 1px 0 rgba(255,255,255,.8); }
+  header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; margin: 10px 10px 0; }
+  header h1 { font-size: 15px; font-weight: 650; letter-spacing: -.01em; margin: 0 12px 0 0; }
+  button { font: inherit; font-size: 13px; padding: 6px 10px; border: 1px solid rgba(255,255,255,.8); background: rgba(255,255,255,.6); border-radius: 10px; cursor: pointer; color: #1d2330; }
+  button:hover { background: rgba(255,255,255,.9); }
+  button.on { background: #2f6fed; color: #fff; border-color: #2f6fed; }
+  .spacer { flex: 1; }
+  main { flex: 1; display: flex; gap: 10px; padding: 10px; min-height: 0; }
+  aside { width: 180px; padding: 12px; display: flex; flex-direction: column; gap: 8px; overflow: auto; }
+  #props { width: 240px; }
+  body.no-props #props { display: none; }
+  aside h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: #6b7585; margin: 6px 0 2px; }
+  .pal { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border: 1px solid rgba(255,255,255,.8); border-radius: 10px; cursor: grab; user-select: none; font-size: 13px; background: rgba(255,255,255,.6); }
+  .pal:hover { border-color: #2f6fed; }
+  .pal svg { width: 28px; height: 20px; flex: none; }
+  .hint { color: #6b7585; font-size: 12px; line-height: 1.45; margin: 4px 0; }
+  #stage { flex: 1; position: relative; overflow: hidden; background: #fff; min-width: 0; border-radius: 14px; box-shadow: 0 4px 24px rgba(40,50,90,.12), inset 0 1px 6px rgba(40,50,90,.08); }
+  svg#canvas { width: 100%; height: 100%; display: block; user-select: none; touch-action: none; }
+  svg#canvas.panning { cursor: grabbing; }
+  .nogrid .gridbg { display: none; }
+  .handle { fill: #fff; stroke: #2f6fed; stroke-width: 1.5; opacity: 0; cursor: crosshair; }
+  .node:hover .handle, .node.sel .handle { opacity: 1; }
+  /* motion and feedback */
+  button, .pal { transition: background .15s ease, transform .15s ease, box-shadow .15s ease, border-color .15s ease; }
+  button:active { transform: scale(.97); }
+  .pal:hover { transform: translateY(-1px); box-shadow: 0 3px 10px rgba(40,50,90,.12); }
+  .pal:active { transform: scale(.98); }
+  .handle { transition: opacity .15s ease, r .15s ease; }
+  .handle:hover { r: 8; }
+  .node path, .node rect, .node polygon { transition: stroke .15s ease, filter .15s ease; }
+  .node:hover path, .node:hover rect, .node:hover polygon { stroke: #56627a; }
+  .sel-box { fill: none; stroke: rgba(47,111,237,.35); stroke-width: 6; }
+  .edge-hit { fill: none; stroke: transparent; stroke-width: 12; cursor: pointer; }
+  #props textarea, #props select { width: 100%; font: inherit; font-size: 13px; padding: 6px; border: 1px solid #cfd5de; border-radius: 6px; }
+  #props textarea { min-height: 70px; resize: vertical; }
+  .swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+  .sw { width: 26px; height: 26px; padding: 0; border-radius: 6px; border: 1px solid #aab4c3; }
+  .sw.on { outline: 2px solid #2f6fed; outline-offset: 1px; }
+  #props button.danger { color: #b42318; }
+</style>
+</head>
+<body>
+<header class="glass">
+  <h1>Flow Canvas</h1>
+  <button id="fitBtn">Fit</button>
+  <span id="zoomLbl" class="hint">100%</span>
+  <button id="gridBtn" class="on">Grid &amp; snap</button>
+  <button id="propsBtn" class="on">Properties</button>
+  <div class="spacer"></div>
+  <button id="newBtn">New</button>
+  <button id="svgBtn">Export SVG</button>
+  <button id="pngBtn">Export PNG</button>
+</header>
+<main>
+  <aside class="glass">
+    <h2>Shapes</h2>
+    <div id="palette"></div>
+    <p class="hint">Click a shape to add it, or drag it onto the canvas. Drag from a blue dot on a shape to connect it; connectors dock to the nearest side. Scroll to zoom, drag empty space to pan. Delete removes the selection.</p>
+  </aside>
+  <div id="stage">
+    <svg id="canvas" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="#7b8799"/>
+        </marker>
+        <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#1d2a44" flood-opacity="0.18"/></filter>
+        <pattern id="grid" x="-10" y="-10" width="20" height="20" patternUnits="userSpaceOnUse">
+          <circle cx="10" cy="10" r="1.1" fill="#c3cad6"/>
+        </pattern>
+      </defs>
+      <g id="world"></g>
+    </svg>
+  </div>
+  <aside id="props" class="glass">
+    <h2>Properties</h2>
+    <div id="propsBody"></div>
+  </aside>
+</main>
+
+<script>
+const GRID = 20;
+const SIZES = { start: [120, 50], step: [150, 70], decision: [120, 90], document: [140, 70], data: [150, 70], role: [150, 70], note: [170, 50], lane: [900, 120] };
+const LABELS = { start: 'Start / End', step: 'Process step', decision: 'Decision', document: 'Document', data: 'Data / Input', role: 'Person / Role', note: 'Note', lane: 'Swimlane' };
+const COLORS = { white: '#ffffff', blue: '#dbe8ff', green: '#d8f5e1', yellow: '#fff1bf', red: '#ffd9d6', grey: '#e6e9ee' };
+const DEFAULT_COLOR = { start: 'green', step: 'white', decision: 'yellow', document: 'white', data: 'blue', role: 'grey', note: 'white', lane: 'grey' };
+const ICONS = {
+  start: '<rect x="1" y="5" width="26" height="10" rx="5" fill="#d8f5e1" stroke="#4a5568"/>',
+  step: '<rect x="1" y="3" width="26" height="14" rx="3" fill="#fff" stroke="#4a5568"/>',
+  decision: '<polygon points="14,1 27,10 14,19 1,10" fill="#fff1bf" stroke="#4a5568"/>',
+  document: '<path d="M1 2 H27 V14 C20 17 8 11 1 14 Z" fill="#fff" stroke="#4a5568"/>',
+  data: '<polygon points="7,3 27,3 21,17 1,17" fill="#dbe8ff" stroke="#4a5568"/>',
+  role: '<rect x="1" y="3" width="26" height="14" rx="4" fill="#e6e9ee" stroke="#4a5568"/><rect x="1" y="3" width="4" height="14" fill="#4a5568"/>',
+  note: '<rect x="1" y="3" width="26" height="14" rx="2" fill="none" stroke="#8a94a6" stroke-dasharray="3 2"/>',
+  lane: '<rect x="1" y="3" width="6" height="14" rx="1.5" fill="#8e9499"/><rect x="9" y="3" width="18" height="14" rx="2" fill="#dcdfe2"/>'
+};
+const KEY = 'flow-canvas-prototype-v1';
+
+let nodes = [], edges = [], sel = null;
+let view = { x: 0, y: 0, z: 1 };
+let snapOn = true;
+let drag = null, conn = null, pan = null, resize = null;
+
+const $ = id => document.getElementById(id);
+const svg = $('canvas');
+const world = $('world');
+
+function uid(p) { return p + Math.random().toString(36).slice(2, 8); }
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function snap(v) { return snapOn ? Math.round(v / GRID) * GRID : v; }
+function byId(id) { return nodes.find(n => n.id === id); }
+
+// ---------- geometry: docking ----------
+function portPt(n, side) {
+  if (side === 'left') return { x: n.x, y: n.y + n.h / 2 };
+  if (side === 'right') return { x: n.x + n.w, y: n.y + n.h / 2 };
+  if (side === 'top') return { x: n.x + n.w / 2, y: n.y };
+  return { x: n.x + n.w / 2, y: n.y + n.h };
+}
+function sidesFor(a, b) {
+  const dx = (b.x + b.w / 2) - (a.x + a.w / 2);
+  const dy = (b.y + b.h / 2) - (a.y + a.h / 2);
+  if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? ['right', 'left'] : ['left', 'right'];
+  return dy >= 0 ? ['bottom', 'top'] : ['top', 'bottom'];
+}
+function edgePath(a, b) {
+  const [sa, sb] = sidesFor(a, b);
+  const p = portPt(a, sa), q = portPt(b, sb);
+  if (sa === 'left' || sa === 'right') {
+    const mx = (p.x + q.x) / 2;
+    return `M${p.x} ${p.y} H${mx} V${q.y} H${q.x}`;
+  }
+  const my = (p.y + q.y) / 2;
+  return `M${p.x} ${p.y} V${my} H${q.x} V${q.y}`;
+}
+
+function toWorld(cx, cy) {
+  const r = svg.getBoundingClientRect();
+  return { x: (cx - r.left - view.x) / view.z, y: (cy - r.top - view.y) / view.z };
+}
+
+// Word-wrap a label to fit a width, measured with the same font the shapes use.
+const measureCtx = document.createElement('canvas').getContext('2d');
+function wrapLines(text, maxW) {
+  measureCtx.font = '500 14px system-ui, -apple-system, "Segoe UI", sans-serif';
+  const out = [];
+  for (const para of String(text || '').split('\n')) {
+    const words = para.split(/\s+/).filter(Boolean);
+    if (!words.length) { out.push(''); continue; }
+    let line = words[0];
+    for (const word of words.slice(1)) {
+      const trial = line + ' ' + word;
+      if (measureCtx.measureText(trial).width <= maxW) line = trial;
+      else { out.push(line); line = word; }
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+// True only for the app's own keys (not inherited names like "constructor").
+const isKnown = (table, key) => typeof key === 'string' && Object.hasOwn(table, key);
+
+// Width available for a label inside a shape; used by both drawing and sizing.
+function textWidth(n) {
+  if (n.type === 'decision') return n.w * 0.6;
+  if (n.type === 'role') return n.w - 26;
+  return n.w - 20;
+}
+
+// Check a loaded or imported flow and keep only valid, well-formed parts.
+// Throws if the data is not a flow at all.
+function cleanFlow(data) {
+  const isNum = v => typeof v === 'number' && isFinite(v);
+  if (!data || !Array.isArray(data.nodes)) throw new Error('no nodes');
+  const nodesOut = data.nodes.map(n => {
+    if (!n || typeof n.id !== 'string' || !isKnown(SIZES, n.type) || ![n.x, n.y, n.w, n.h].every(isNum)) throw new Error('bad node');
+    return {
+      id: n.id, type: n.type, x: n.x, y: n.y, w: n.w, h: n.h,
+      label: String(n.label ?? ''),
+      color: isKnown(COLORS, n.color) ? n.color : DEFAULT_COLOR[n.type]
+    };
+  });
+  const ids = new Set(nodesOut.map(n => n.id));
+  const edgesOut = (Array.isArray(data.edges) ? data.edges : [])
+    .filter(e => e && typeof e.id === 'string' && ids.has(e.from) && ids.has(e.to))
+    .map(e => ({ id: e.id, from: e.from, to: e.to }));
+  return { nodes: nodesOut, edges: edgesOut };
+}
+
+// ---------- markup ----------
+// Swimlane label, wrapped along the lane's height and kept to two lines in the strip.
+function laneLines(n) {
+  const lines = wrapLines(n.label, n.h - 16);
+  return lines.length > 2 ? [lines[0], lines[1] + '\u2026'] : lines;
+}
+function laneSvg(n, ex) {
+  const { x, y, w, h } = n;
+  const HW = 40, GAP = 8;
+  const selected = ex.interactive && sel && sel.kind === 'node' && sel.id === n.id;
+  let out = `<g data-node="${esc(n.id)}" class="node${selected ? ' sel' : ''}">`;
+  if (selected) out += `<rect class="sel-box" x="${x - 5}" y="${y - 5}" width="${w + 10}" height="${h + 10}" rx="9"/>`;
+  out += `<rect x="${x + HW + GAP}" y="${y}" width="${w - HW - GAP}" height="${h}" rx="6" fill="none" stroke="#c3cad6" stroke-width="1.2" pointer-events="none"/>`;
+  out += `<rect x="${x}" y="${y}" width="${HW}" height="${h}" rx="6" fill="#8e9499"/>`;
+  const cx = x + HW / 2, cy = y + h / 2;
+  const lines = laneLines(n), lh = 16;
+  const tspans = lines.map((t, i) => `<tspan x="${cx}" y="${cy - (lines.length - 1) * lh / 2 + i * lh}">${esc(t)}</tspan>`).join('');
+  out += `<text transform="rotate(-90 ${cx} ${cy})" font-family="system-ui, sans-serif" font-size="13" font-weight="600" fill="#ffffff" text-anchor="middle" dominant-baseline="middle" pointer-events="none">${tspans}</text>\n`;
+  if (ex.interactive) {
+    out += `<circle class="handle" cx="${x + w}" cy="${y + h / 2}" r="6" data-resize="w" data-owner="${esc(n.id)}"/>`;
+    out += `<circle class="handle" cx="${x + HW + GAP + (w - HW - GAP) / 2}" cy="${y + h}" r="6" data-resize="h" data-owner="${esc(n.id)}"/>`;
+  }
+  return out + '</g>';
+}
+
+function nodeSvg(n, ex) {
+  if (n.type === 'lane') return laneSvg(n, ex);
+  const selected = ex.interactive && sel && sel.kind === 'node' && sel.id === n.id;
+  const fill = n.type === 'note' ? 'transparent' : (isKnown(COLORS, n.color) ? COLORS[n.color] : '#ffffff');
+  const st = 'stroke="#7b8799" stroke-width="1.2" filter="url(#shadow)"';
+  const { x, y, w, h } = n;
+  let body;
+  switch (n.type) {
+    case 'start':
+      body = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}" fill="${fill}" ${st}/>`; break;
+    case 'decision':
+      body = `<polygon points="${x + w / 2},${y} ${x + w},${y + h / 2} ${x + w / 2},${y + h} ${x},${y + h / 2}" fill="${fill}" ${st}/>`; break;
+    case 'document':
+      body = `<path d="M${x} ${y} H${x + w} V${y + h * 0.8} C${x + w * 0.75} ${y + h * 1.02} ${x + w * 0.25} ${y + h * 0.6} ${x} ${y + h * 0.8} Z" fill="${fill}" ${st}/>`; break;
+    case 'data': {
+      const sk = w * 0.15;
+      body = `<polygon points="${x + sk},${y} ${x + w},${y} ${x + w - sk},${y + h} ${x},${y + h}" fill="${fill}" ${st}/>`; break;
+    }
+    case 'role':
+      body = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${fill}" ${st}/><rect x="${x}" y="${y}" width="6" height="${h}" rx="3" fill="#4a5568"/>`; break;
+    case 'note':
+      body = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="${fill}" stroke="#8a94a6" stroke-width="1.2" stroke-dasharray="5 4"/>`; break;
+    default:
+      body = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="6" fill="${fill}" ${st}/>`;
+  }
+  const lines = wrapLines(n.label, textWidth(n));
+  const lh = 18, cx = x + w / 2, cy = y + h / 2;
+  const tspans = lines.map((t, i) => `<tspan x="${cx}" y="${cy - (lines.length - 1) * lh / 2 + i * lh}">${esc(t)}</tspan>`).join('');
+  let out = `<g data-node="${esc(n.id)}" class="node${selected ? ' sel' : ''}">`;
+  if (selected) out += `<rect class="sel-box" x="${x - 5}" y="${y - 5}" width="${w + 10}" height="${h + 10}" rx="7"/>`;
+  out += body;
+  out += `<text font-family="system-ui, sans-serif" font-size="14" font-weight="500" fill="#1d2330" text-anchor="middle" dominant-baseline="middle" pointer-events="none">${tspans}</text>`;
+  if (ex.interactive) {
+    for (const side of ['top', 'right', 'bottom', 'left']) {
+      const p = portPt(n, side);
+      out += `<circle class="handle" cx="${p.x}" cy="${p.y}" r="6" data-port="${side}" data-owner="${esc(n.id)}"/>`;
+    }
+  }
+  return out + '</g>';
+}
+
+function edgeSvg(e, ex) {
+  const a = byId(e.from), b = byId(e.to);
+  if (!a || !b) return '';
+  const d = edgePath(a, b);
+  const selected = ex.interactive && sel && sel.kind === 'edge' && sel.id === e.id;
+  let out = `<path d="${d}" fill="none" stroke="${selected ? '#2f6fed' : '#7b8799'}" stroke-width="${selected ? 2.4 : 1.4}" stroke-linejoin="round" marker-end="url(#arrow)"/>`;
+  if (ex.interactive) out += `<path class="edge-hit" data-edge="${esc(e.id)}" d="${d}"/>`;
+  return out;
+}
+
+// ---------- render & persistence ----------
+function render() {
+  if (sel && !(sel.kind === 'node' ? byId(sel.id) : edges.find(e => e.id === sel.id))) sel = null;
+  let out = '<rect class="gridbg" x="-20000" y="-20000" width="40000" height="40000" fill="url(#grid)"/>';
+  for (const n of nodes) if (n.type === 'lane') out += nodeSvg(n, { interactive: true });
+  for (const e of edges) out += edgeSvg(e, { interactive: true });
+  for (const n of nodes) if (n.type !== 'lane') out += nodeSvg(n, { interactive: true });
+  if (conn) {
+    out += `<path d="M${conn.start.x} ${conn.start.y} L${conn.x} ${conn.y}" fill="none" stroke="#2f6fed" stroke-width="1.5" stroke-dasharray="5 4" pointer-events="none"/>`;
+  }
+  world.innerHTML = out;
+  save();
+}
+function applyView() {
+  world.setAttribute('transform', `translate(${view.x} ${view.y}) scale(${view.z})`);
+  $('zoomLbl').textContent = Math.round(view.z * 100) + '%';
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify({ nodes, edges })); } catch (_) {}
+}
+function bounds() {
+  return {
+    minX: Math.min(...nodes.map(n => n.x)), minY: Math.min(...nodes.map(n => n.y)),
+    maxX: Math.max(...nodes.map(n => n.x + n.w)), maxY: Math.max(...nodes.map(n => n.y + n.h))
+  };
+}
+function fit() {
+  if (!nodes.length) { view = { x: 0, y: 0, z: 1 }; applyView(); return; }
+  const b = bounds(), r = svg.getBoundingClientRect();
+  const z = Math.min(r.width / (b.maxX - b.minX + 80), r.height / (b.maxY - b.minY + 80), 1.5);
+  view = { x: r.width / 2 - ((b.minX + b.maxX) / 2) * z, y: r.height / 2 - ((b.minY + b.maxY) / 2) * z, z };
+  applyView();
+}
+
+// ---------- editing ----------
+// Grow a shape's height so its wrapped label fits (never shrinks below the default size).
+function fitNode(n) {
+  if (n.type === 'lane') return;
+  const lines = wrapLines(n.label, textWidth(n)).length;
+  n.h = Math.max(SIZES[n.type][1], lines * 18 + 24);
+}
+// Nearest position around (x0,y0) that doesn't overlap an existing shape.
+function freeSpot(x0, y0, w, h) {
+  const overlaps = (x, y) => nodes.some(n => n.type !== 'lane' && x < n.x + n.w + 10 && x + w + 10 > n.x && y < n.y + n.h + 10 && y + h + 10 > n.y);
+  for (let r = 0; r <= 6; r++) {
+    for (let i = -r; i <= r; i++) for (let j = -r; j <= r; j++) {
+      if (Math.max(Math.abs(i), Math.abs(j)) !== r) continue;
+      const x = snap(x0 + i * (w + 40)), y = snap(y0 + j * (h + 40));
+      if (!overlaps(x, y)) return { x, y };
+    }
+  }
+  return { x: snap(x0), y: snap(y0) };
+}
+// True if a swimlane at this position and size keeps the minimum gap from every other swimlane.
+function laneFits(lane, x, y, w, h) {
+  return !nodes.some(o => o !== lane && o.type === 'lane' &&
+    x < o.x + o.w + GRID && x + w + GRID > o.x && y < o.y + o.h + GRID && y + h + GRID > o.y);
+}
+// Shapes whose centre lies inside a swimlane (shapes only; lanes are not carried).
+function shapesOn(lane) {
+  return nodes.filter(m => m.type !== 'lane' &&
+    m.x + m.w / 2 > lane.x && m.x + m.w / 2 < lane.x + lane.w &&
+    m.y + m.h / 2 > lane.y && m.y + m.h / 2 < lane.y + lane.h);
+}
+// Stack a new swimlane directly below the lowest existing lane, one grid step apart.
+function freeLaneSpot(x0, y0, w, h) {
+  const lanes = nodes.filter(n => n.type === 'lane');
+  if (!lanes.length) return { x: snap(x0), y: snap(y0) };
+  const bottom = Math.max(...lanes.map(n => n.y + n.h));
+  return { x: snap(x0), y: Math.ceil((bottom + GRID) / GRID) * GRID };
+}
+function createNode(type, cx, cy, free = false) {
+  const [w, h] = SIZES[type];
+  let x = snap(cx - w / 2), y = snap(cy - h / 2);
+  if (free) ({ x, y } = type === 'lane' ? freeLaneSpot(x, y, w, h) : freeSpot(x, y, w, h));
+  const n = { id: uid('n'), type, x, y, w, h, label: LABELS[type], color: DEFAULT_COLOR[type] };
+  fitNode(n);
+  nodes.push(n);
+  sel = { kind: 'node', id: n.id };
+  render(); updateProps();
+}
+function addEdge(from, to) {
+  if (edges.some(e => e.from === from && e.to === to)) return;
+  const e = { id: uid('e'), from, to };
+  edges.push(e);
+  sel = { kind: 'edge', id: e.id };
+}
+function deleteSel() {
+  if (!sel) return;
+  if (sel.kind === 'node') {
+    nodes = nodes.filter(n => n.id !== sel.id);
+    edges = edges.filter(e => e.from !== sel.id && e.to !== sel.id);
+  } else {
+    edges = edges.filter(e => e.id !== sel.id);
+  }
+  sel = null;
+  render(); updateProps();
+}
+
+function updateProps() {
+  const box = $('propsBody');
+  if (!sel) {
+    box.innerHTML = '<p class="hint">Nothing selected.</p>';
+    return;
+  }
+  if (sel.kind === 'edge') {
+    box.innerHTML = '<p class="hint">Connector. Its ends dock automatically to the nearest side of each shape.</p><button id="delBtn" class="danger">Delete connector</button>';
+    $('delBtn').onclick = deleteSel;
+    return;
+  }
+  const n = byId(sel.id);
+  box.innerHTML = `
+    <h2>Label</h2>
+    <textarea id="pLabel">${esc(n.label)}</textarea>
+    <p class="hint">Use Enter for a new line.</p>
+    <h2>Shape</h2>
+    <select id="pType">${Object.keys(SIZES).filter(t => (t === 'lane') === (n.type === 'lane')).map(t => `<option value="${t}"${t === n.type ? ' selected' : ''}>${LABELS[t]}</option>`).join('')}</select>
+    ${n.type === 'lane' ? '' : `<h2>Color</h2>
+    <div class="swatches">${Object.entries(COLORS).map(([k, v]) => `<button class="sw${n.color === k ? ' on' : ''}" data-color="${k}" style="background:${v}" title="${k}"></button>`).join('')}</div>`}
+    <p style="margin-top:12px"><button id="delBtn" class="danger">Delete shape</button></p>`;
+  $('pLabel').oninput = ev => { n.label = ev.target.value; fitNode(n); render(); };
+  $('pType').onchange = ev => {
+    const cxy = { x: n.x + n.w / 2, y: n.y + n.h / 2 };
+    n.type = ev.target.value;
+    [n.w] = SIZES[n.type];
+    fitNode(n);
+    n.x = snap(cxy.x - n.w / 2); n.y = snap(cxy.y - n.h / 2);
+    render(); updateProps();
+  };
+  box.querySelectorAll('.sw').forEach(b => b.onclick = () => { n.color = b.dataset.color; render(); updateProps(); });
+  $('delBtn').onclick = deleteSel;
+}
+
+// ---------- pointer interaction ----------
+svg.addEventListener('pointerdown', e => {
+  const hd = e.target.closest('[data-port]');
+  const nodeEl = e.target.closest('[data-node]');
+  const edgeEl = e.target.closest('[data-edge]');
+  const w = toWorld(e.clientX, e.clientY);
+  svg.setPointerCapture(e.pointerId);
+  const rz = e.target.closest('[data-resize]');
+  if (rz) {
+    const n = byId(rz.dataset.owner);
+    sel = { kind: 'node', id: n.id };
+    resize = { id: n.id, mode: rz.dataset.resize };
+    render(); updateProps();
+    return;
+  }
+  if (hd) {
+    const n = byId(hd.dataset.owner);
+    conn = { from: n.id, start: portPt(n, hd.dataset.port), x: w.x, y: w.y };
+    render();
+    return;
+  }
+  if (nodeEl) {
+    const n = byId(nodeEl.dataset.node);
+    sel = { kind: 'node', id: n.id };
+    drag = { id: n.id, dx: w.x - n.x, dy: w.y - n.y, members: n.type === 'lane' ? shapesOn(n).map(m => m.id) : [] };
+  } else if (edgeEl) {
+    sel = { kind: 'edge', id: edgeEl.dataset.edge };
+  } else {
+    sel = null;
+    pan = { sx: e.clientX, sy: e.clientY, px: view.x, py: view.y };
+    svg.classList.add('panning');
+  }
+  render(); updateProps();
+});
+
+svg.addEventListener('pointermove', e => {
+  if (resize) {
+    const n = byId(resize.id);
+    const w = toWorld(e.clientX, e.clientY);
+    if (resize.mode === 'w') {
+      const cw = Math.max(200, snap(w.x - n.x));
+      if (laneFits(n, n.x, n.y, cw, n.h)) n.w = cw;
+    } else {
+      const ch = Math.max(60, snap(w.y - n.y));
+      if (laneFits(n, n.x, n.y, n.w, ch)) n.h = ch;
+    }
+    render();
+  } else if (drag) {
+    const n = byId(drag.id);
+    const w = toWorld(e.clientX, e.clientY);
+    let nx = snap(w.x - drag.dx), ny = snap(w.y - drag.dy);
+    // a swimlane stops at the edge of another swimlane (it can still slide along it)
+    if (n.type === 'lane' && !laneFits(n, nx, ny, n.w, n.h)) {
+      if (laneFits(n, nx, n.y, n.w, n.h)) ny = n.y;
+      else if (laneFits(n, n.x, ny, n.w, n.h)) nx = n.x;
+      else { nx = n.x; ny = n.y; }
+    }
+    // a swimlane carries the shapes that were on it when the drag started
+    for (const id of drag.members) {
+      const m = byId(id);
+      if (m) { m.x += nx - n.x; m.y += ny - n.y; }
+    }
+    n.x = nx; n.y = ny;
+    render();
+  } else if (conn) {
+    const w = toWorld(e.clientX, e.clientY);
+    conn.x = w.x; conn.y = w.y;
+    render();
+  } else if (pan) {
+    view.x = pan.px + (e.clientX - pan.sx);
+    view.y = pan.py + (e.clientY - pan.sy);
+    applyView();
+  }
+});
+
+function endPointer(e) {
+  if (conn) {
+    const el = document.elementFromPoint(e.clientX, e.clientY);
+    const target = el && el.closest('[data-node]');
+    const tn = target && byId(target.dataset.node);
+    if (tn && tn.type !== 'lane' && tn.id !== conn.from) addEdge(conn.from, tn.id);
+    conn = null;
+  }
+  drag = null; pan = null; resize = null;
+  svg.classList.remove('panning');
+  render(); updateProps();
+}
+svg.addEventListener('pointerup', endPointer);
+svg.addEventListener('pointercancel', endPointer);
+
+svg.addEventListener('wheel', e => {
+  e.preventDefault();
+  const r = svg.getBoundingClientRect();
+  const mx = e.clientX - r.left, my = e.clientY - r.top;
+  const nz = Math.min(3, Math.max(0.25, view.z * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
+  view.x = mx - (mx - view.x) * (nz / view.z);
+  view.y = my - (my - view.y) * (nz / view.z);
+  view.z = nz;
+  applyView();
+}, { passive: false });
+
+svg.addEventListener('dblclick', () => {
+  const t = $('pLabel');
+  if (t) { t.focus(); t.select(); }
+});
+
+// ---------- palette & drop ----------
+$('palette').innerHTML = Object.keys(SIZES).map(t =>
+  `<div class="pal" draggable="true" data-type="${t}"><svg viewBox="0 0 28 20">${ICONS[t]}</svg>${LABELS[t]}</div>`).join('');
+document.querySelectorAll('.pal').forEach(p => {
+  p.addEventListener('dragstart', e => e.dataTransfer.setData('text/plain', p.dataset.type));
+  p.addEventListener('click', () => {
+    const r = svg.getBoundingClientRect();
+    const c = toWorld(r.left + r.width / 2, r.top + r.height / 2);
+    createNode(p.dataset.type, c.x, c.y, true);
+  });
+});
+svg.addEventListener('dragover', e => e.preventDefault());
+svg.addEventListener('drop', e => {
+  e.preventDefault();
+  const type = e.dataTransfer.getData('text/plain');
+  if (!isKnown(SIZES, type)) return;
+  const w = toWorld(e.clientX, e.clientY);
+  createNode(type, w.x, w.y);
+});
+
+// ---------- keyboard ----------
+document.addEventListener('keydown', e => {
+  if (e.target.matches('textarea, input, select')) return;
+  if ((e.key === 'Delete' || e.key === 'Backspace') && sel) deleteSel();
+  if (e.key === 'Escape') { sel = null; render(); updateProps(); }
+});
+
+// ---------- toolbar ----------
+$('fitBtn').onclick = fit;
+$('propsBtn').onclick = () => {
+  const hidden = document.body.classList.toggle('no-props');
+  $('propsBtn').classList.toggle('on', !hidden);
+  fit();
+};
+$('gridBtn').onclick = () => {
+  snapOn = !snapOn;
+  $('gridBtn').classList.toggle('on', snapOn);
+  svg.classList.toggle('nogrid', !snapOn);
+};
+$('newBtn').onclick = () => {
+  if (!nodes.length || confirm('Clear the canvas?')) { nodes = []; edges = []; sel = null; render(); updateProps(); fit(); }
+};
+
+// ---------- export ----------
+function download(name, blob) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+const SHADOW_DEF = '<filter id="shadow" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#1d2a44" flood-opacity="0.18"/></filter>';
+function buildSvg() {
+  if (!nodes.length) return null;
+  const b = bounds();
+  const minX = b.minX - 30, minY = b.minY - 30;
+  const W = b.maxX - b.minX + 60, H = b.maxY - b.minY + 60;
+  const body = nodes.filter(n => n.type === 'lane').map(n => nodeSvg(n, { interactive: false })).join('') +
+               edges.map(e => edgeSvg(e, { interactive: false })).join('') +
+               nodes.filter(n => n.type !== 'lane').map(n => nodeSvg(n, { interactive: false })).join('');
+  const markup = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="${minX} ${minY} ${W} ${H}">` +
+    `<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#7b8799"/></marker>${SHADOW_DEF}</defs>` +
+    `<rect x="${minX}" y="${minY}" width="${W}" height="${H}" fill="#ffffff"/>${body}</svg>`;
+  return { markup, W, H };
+}
+$('svgBtn').onclick = () => {
+  const s = buildSvg();
+  if (s) download('flow.svg', new Blob([s.markup], { type: 'image/svg+xml' }));
+};
+$('pngBtn').onclick = () => {
+  const s = buildSvg();
+  if (!s) return;
+  const url = URL.createObjectURL(new Blob([s.markup], { type: 'image/svg+xml' }));
+  const img = new Image();
+  img.onload = () => {
+    const k = 2, c = document.createElement('canvas');
+    c.width = s.W * k; c.height = s.H * k;
+    const ctx = c.getContext('2d');
+    ctx.scale(k, k);
+    ctx.drawImage(img, 0, 0, s.W, s.H);
+    URL.revokeObjectURL(url);
+    c.toBlob(b => download('flow.png', b));
+  };
+  img.src = url;
+};
+
+// ---------- start ----------
+function sample() {
+  return {
+    nodes: [
+      { id: 'a1', type: 'start', x: 40, y: 160, w: 120, h: 50, label: 'Order received', color: 'green' },
+      { id: 'a2', type: 'step', x: 220, y: 160, w: 150, h: 70, label: 'Check stock', color: 'white' },
+      { id: 'a3', type: 'decision', x: 440, y: 140, w: 120, h: 90, label: 'In stock?', color: 'yellow' },
+      { id: 'a4', type: 'step', x: 640, y: 80, w: 150, h: 70, label: 'Reserve items', color: 'white' },
+      { id: 'a5', type: 'step', x: 640, y: 220, w: 150, h: 70, label: 'Request restock', color: 'white' },
+      { id: 'a6', type: 'start', x: 880, y: 160, w: 120, h: 50, label: 'Order shipped', color: 'green' }
+    ],
+    edges: [
+      { id: 'b1', from: 'a1', to: 'a2' }, { id: 'b2', from: 'a2', to: 'a3' },
+      { id: 'b3', from: 'a3', to: 'a4' }, { id: 'b4', from: 'a3', to: 'a5' },
+      { id: 'b5', from: 'a4', to: 'a6' }
+    ]
+  };
+}
+try {
+  const raw = localStorage.getItem(KEY);
+  const data = cleanFlow(raw ? JSON.parse(raw) : sample());
+  nodes = data.nodes; edges = data.edges;
+} catch (_) {
+  const s = sample(); nodes = s.nodes; edges = s.edges;
+}
+render();
+updateProps();
+fit();
+</script>
+</body>
+</html>
