@@ -1,6 +1,7 @@
-const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, session } = require('electron');
 const fs = require('fs/promises');
 const path = require('path');
+const { pathToFileURL } = require('url');
 
 // Files the user picked in a dialog. The page may only save to these paths.
 const pickedPaths = new Set();
@@ -23,6 +24,13 @@ function createWindow() {
   });
   // keep the window title as "Flowquill" even though the page sets its own title
   win.on('page-title-updated', e => e.preventDefault());
+
+  // the window stays on this one page: no new windows, no navigation to other addresses
+  const appPage = pathToFileURL(path.join(__dirname, 'index.html')).href;
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event, url) => {
+    if (url !== appPage) event.preventDefault();
+  });
   win.loadFile(path.join(__dirname, 'index.html'));
 }
 
@@ -64,6 +72,8 @@ ipcMain.handle('file:open', async (event) => {
 });
 
 app.whenReady().then(() => {
+  // the app asks for no permissions (camera, microphone, location, notifications and so on)
+  session.defaultSession.setPermissionRequestHandler((_wc, _perm, callback) => callback(false));
   createWindow();
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
