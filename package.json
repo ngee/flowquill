@@ -1,0 +1,36 @@
+{
+  "name": "flowquill",
+  "productName": "Flowquill",
+  "version": "0.1.0",
+  "description": "Flowquill: a simple process diagram editor",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "pack:mac": "electron-builder --mac --dir"
+  },
+  "devDependencies": {
+    "electron": "^38.8.6",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.flowquill.app",
+    "productName": "Flowquill",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "index.html",
+      "package.json"
+    ],
+    "mac": {
+      "category": "public.app-category.graphics-design",
+      "target": [
+        "dmg"
+      ],
+      "icon": "build/icon.icns"
+    }
+  }
+}
