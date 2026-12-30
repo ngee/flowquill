@@ -1,8 +1,19 @@
 # Flowquill
 
-Flowquill is a simple diagram editor for drawing processes. Drag shapes and swimlanes onto the canvas, connect them, and label them. Shapes dock to each other automatically, and the grid helps you line things up.
+Flowquill is a simple, good-looking diagram editor for anyone who wants to draw a process, workflow or flow of work without learning BPMN piece by piece.
 
-It is a desktop app for Mac, built with Electron. It is not a strict BPMN modeller: you can use any combination of shapes and text.
+BPMN is a powerful notation, but its rules and its many symbols can get in the way when you just want to show how something works. Flowquill keeps what matters: shapes, swimlanes and arrows, with clean lines and modern colours. You can use any combination of them.
+
+Use it to:
+
+- sketch a business process before you build it
+- explain a workflow to colleagues or customers
+- show a process step by step in a presentation
+- map out who does what across teams, with swimlanes
+
+Your diagrams should look good on screen and on a slide, not like a 1980s flowchart. Flowquill's shapes, glass-style panels and soft shadows are designed for that.
+
+Flowquill is a desktop app for Mac, built with Electron.
 
 ## Features
 
@@ -34,7 +45,7 @@ npm run dist:mac   # installer disk image (.dmg)
 
 The disk image is written to `dist/`, for example `dist/Flowquill-0.1.0-arm64.dmg`. Open it and drag Flowquill to Applications.
 
-The app is not code-signed. macOS will warn the first time you open it. Right-click the app and choose Open to continue.
+The app is signed with a Developer ID certificate, but it is not yet notarized by Apple. The first time you open it, macOS may show a warning. Right-click the app and choose Open to continue.
 
 ## Keyboard shortcuts
 
@@ -69,4 +80,16 @@ A `.flowquill` file is plain JSON with the diagram's shapes and connectors. You 
 
 ## License
 
-Private project. All rights reserved.
+MIT License. See [LICENSE](LICENSE).
+
+---
+
+Enjoy, and may your processes always flow!
+
+```
+  ┌────────┐     ┌────────┐
+  │  Idea  │────▶│  Plan  │
+  └────────┘     └───┬────┘
+                     ▼
+                 Flowquill
+```
